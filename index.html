@@ -796,16 +796,48 @@ else if(k==='jsave')act(()=>{S.journal[td]={mood:mood||(S.journal[td]||{}).mood|
 </script>
 <script id="oxymuscle-pwa">
 if('serviceWorker' in navigator && (location.protocol==='https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))){
+  // Une mise à jour n'interrompt jamais une séance : on la propose, l'utilisateur décide.
+  const hadController = !!navigator.serviceWorker.controller;
+  const openedAt = Date.now();
+  let notified = false;
+  function showUpdate() {
+    // Juste après un chargement, la page est déjà à jour : pas de bannière inutile.
+    if (notified || !hadController || Date.now() - openedAt < 8000) return;
+    notified = true;
+    if (document.getElementById('oxyUpdate')) return;
+    const EN = document.documentElement.lang === 'en';
+    const bar = document.createElement('div');
+    bar.id = 'oxyUpdate';
+    bar.className = 'oxy-update';
+    bar.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    text.textContent = EN ? 'Update available' : 'Mise à jour disponible';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = EN ? 'Reload' : 'Recharger';
+    go.addEventListener('click', () => location.reload());
+    const later = document.createElement('button');
+    later.type = 'button';
+    later.className = 'oxy-update-x';
+    later.setAttribute('aria-label', EN ? 'Later' : 'Plus tard');
+    later.textContent = '\u00d7';
+    later.addEventListener('click', () => bar.remove());
+    bar.append(text, go, later);
+    const css = document.createElement('style');
+    css.textContent = `.oxy-update{position:fixed;left:14px;right:14px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:70;display:flex;align-items:center;gap:10px;margin:0 auto;max-width:520px;padding:11px 10px 11px 16px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,#232329,#17171c);box-shadow:0 28px 60px -24px #000;color:var(--ink,#f4f4f6);font-family:inherit}
+.oxy-update span{flex:1;min-width:0;font-size:14px;font-weight:650;letter-spacing:-.01em}
+.oxy-update button{flex:none;font:inherit;font-size:14px;font-weight:700;padding:9px 14px;border-radius:11px;border:0;background:var(--a,#e8e8ee);color:#121216;cursor:pointer;transition:filter .15s}
+.oxy-update button:hover{filter:brightness(1.08)}
+.oxy-update button:focus-visible{outline:2px solid var(--a,#e8e8ee);outline-offset:3px}
+.oxy-update .oxy-update-x{padding:6px 9px;background:transparent;color:var(--muted,#a3a3ad);font-size:20px;line-height:1}`;
+    document.head.appendChild(css);
+    document.body.appendChild(bar);
+  }
   addEventListener('load', async () => {
     try {
       const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
       reg.update?.().catch(() => {});
-      let reloaded = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloaded) return;
-        reloaded = true;
-        location.reload();
-      });
+      navigator.serviceWorker.addEventListener('controllerchange', showUpdate);
     } catch {}
   });
 }
@@ -1654,19 +1686,38 @@ body.oxy-lock{overflow:hidden}
   const W = kg => nf.format(kg * (unit() === 'lb' ? 1 / KG_LB : 1));
 
   const GROUPS = [
-    { id: 'chest', fr: 'Pectoraux', en: 'Chest', keys: ['developpe', 'pompe', 'push-up', 'push up', 'pec', 'bench', 'chest', 'ecarte', 'fly', 'dip'] },
-    { id: 'back', fr: 'Dos', en: 'Back', keys: ['traction', 'pull-up', 'pull up', 'rowing', 'row', 'tirage', 'lat pulldown', 'tirage vertical', 'latissimus', 'dos', 'back', 'souleve de terre', 'deadlift', 'pullover', 'suspension', 'dead hang'] },
-    { id: 'shoulders', fr: 'Épaules', en: 'Shoulders', keys: ['epaule', 'shoulder', 'elevation', 'overhead', 'militaire', 'deltoide', 'deltoid', 'pike', 'handstand', 'arnold'] },
-    { id: 'arms', fr: 'Bras', en: 'Arms', keys: ['curl', 'biceps', 'triceps', 'extension', 'skull', 'bras', 'arm'] },
-    { id: 'legs', fr: 'Jambes', en: 'Legs', keys: ['squat', 'presse', 'leg press', 'fente', 'lunge', 'jambe', 'quadri', 'ischio', 'hamstring', 'mollet', 'calf', 'leg curl', 'leg extension'] },
-    { id: 'glutes', fr: 'Fessiers', en: 'Glutes', keys: ['hip thrust', 'fessier', 'glute', 'pont', 'bridge', 'roumain', 'romanian', 'good morning'] },
-    { id: 'core', fr: 'Sangle abdominale', en: 'Core', keys: ['gainage', 'planche', 'plank', 'abdo', 'crunch', 'releve de jambes', 'hollow', 'oblique', 'twist', 'l-sit', 'hanging'] }
+    { id: 'chest', fr: 'Pectoraux', en: 'Chest' },
+    { id: 'back', fr: 'Dos', en: 'Back' },
+    { id: 'shoulders', fr: 'Épaules', en: 'Shoulders' },
+    { id: 'arms', fr: 'Bras', en: 'Arms' },
+    { id: 'legs', fr: 'Jambes', en: 'Legs' },
+    { id: 'glutes', fr: 'Fessiers', en: 'Glutes' },
+    { id: 'core', fr: 'Sangle abdominale', en: 'Core' }
   ];
-  const flat = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const OTHER = { id: 'other', fr: 'Non classés', en: 'Unclassified' };
+  // L'ordre compte : la première règle reconnue gagne. Les variantes précises
+  // (développé militaire, leg curl, soulevé roumain, dips) passent donc avant
+  // les familles génériques (développé, curl, soulevé de terre).
+  const RULES = [
+    { id: 'shoulders', keys: ['developpe militaire', 'militaire', 'overhead press', 'shoulder press', 'elevation', 'oiseau', 'face pull', 'rear delt', 'pike', 'handstand', 'arnold', 'deltoide', 'deltoid', 'epaule', 'shoulder'] },
+    { id: 'legs', keys: ['leg curl', 'leg extension', 'leg press', 'presse a cuisses', 'presse', 'squat', 'fente', 'lunge', 'mollet', 'calf', 'quadriceps', 'quadri', 'ischio', 'hamstring', 'femoraux', 'jambe', 'abducteur', 'adducteur', 'step up', 'montee'] },
+    { id: 'glutes', keys: ['hip thrust', 'fessier', 'glute', 'pont fessier', 'roumain', 'romanian', 'good morning'] },
+    { id: 'arms', keys: ['dip', 'extension triceps', 'barre au front', 'skull', 'pushdown', 'triceps', 'curl', 'biceps', 'bras', 'arm'] },
+    { id: 'back', keys: ['traction', 'pull up', 'pullup', 'rowing', 'row', 'tirage', 'lat pulldown', 'latissimus', 'pullover', 'souleve de terre', 'deadlift', 'hyperextension', 'shrug', 'dos', 'back', 'suspension', 'dead hang'] },
+    { id: 'chest', keys: ['developpe couche', 'bench press', 'developpe', 'pompe', 'push up', 'pushup', 'pec', 'chest', 'ecarte', 'fly', 'crossover'] },
+    { id: 'core', keys: ['gainage', 'planche', 'plank', 'abdo', 'crunch', 'releve de jambes', 'hollow', 'oblique', 'twist', 'l sit', 'mountain climber'] }
+  ];
+  const flat = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const ESC = k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const groupOf = name => {
     const n = flat(name);
-    for (const g of GROUPS) if (g.keys.some(k => n.includes(k))) return g;
-    return { id: 'other', fr: 'Autres', en: 'Other' };
+    if (!n) return OTHER;
+    for (const rule of RULES) {
+      if (rule.keys.some(k => new RegExp(`(^| )${ESC(k)}`).test(n))) {
+        return GROUPS.find(g => g.id === rule.id) || OTHER;
+      }
+    }
+    return OTHER;
   };
   const label = g => (EN ? g.en : g.fr);
 
@@ -1696,17 +1747,18 @@ body.oxy-lock{overflow:hidden}
       volume += Number(l.volume) || 0;
     }
     const rows = [...groups.values()].sort((a, b) => b.sets - a.sets);
-    const maxSets = rows.length ? rows[0].sets : 0;
+    const known = rows.filter(x => x.g.id !== 'other');
+    const maxSets = known.length ? known[0].sets : 0;
 
     // records : Epley de la séance au-dessus du meilleur précédent
     let records = 0;
     const seen = new Map();
-    const known = new Set(logs.filter(l => l.date < date).map(l => l.exerciseId));
+    const knownIds = new Set(logs.filter(l => l.date < date).map(l => l.exerciseId));
     const sorted = [...logs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     for (const l of sorted) {
       const best = seen.get(l.exerciseId) || 0;
       const epley = Number(l.epley) || 0;
-      if (l.date === date && known.has(l.exerciseId) && epley > best + 0.01) records += 1;
+      if (l.date === date && knownIds.has(l.exerciseId) && epley > best + 0.01) records += 1;
       if (epley > best) seen.set(l.exerciseId, epley);
     }
 
@@ -1716,7 +1768,8 @@ body.oxy-lock{overflow:hidden}
     let delta = null;
     if (previous) {
       prevVolume = logs.filter(l => l.date === previous.date && l.dayId === dayId).reduce((a, l) => a + (Number(l.volume) || 0), 0);
-      if (prevVolume > 0) delta = Math.round(((volume - prevVolume) / prevVolume) * 100);
+      // sous 300 kg de volume de référence, un pourcentage n'a pas de sens
+      if (prevVolume >= 300) delta = Math.round(((volume - prevVolume) / prevVolume) * 100);
     }
 
     // semaine glissante : séries par groupe
@@ -1736,6 +1789,10 @@ body.oxy-lock{overflow:hidden}
     if (!r.has) {
       tips.push(tr('Aucune série enregistrée : commence une séance et valide quelques séries pour obtenir un bilan.', 'No sets recorded yet: start a workout and log a few sets to get a report.'));
       return tips;
+    }
+    const unclassified = r.rows.filter(x => x.g.id === 'other').flatMap(x => [...x.names]);
+    if (unclassified.length) {
+      tips.unshift(tr(`${unclassified.length === 1 ? 'Un exercice n’est pas reconnu' : `${unclassified.length} exercices ne sont pas reconnus`} : ${unclassified.join(', ')}. Ajoute le muscle dans le nom pour un bilan complet.`, `${unclassified.length === 1 ? 'One exercise is not recognised' : `${unclassified.length} exercises are not recognised`}: ${unclassified.join(', ')}. Add the muscle to the name for a complete report.`));
     }
     if (r.sets < 8) tips.push(tr(`Seulement ${r.sets} séries cette fois. Vise 10 à 20 séries par séance pour un stimulus suffisant.`, `Only ${r.sets} sets this time. Aim for 10 to 20 sets per session for a strong enough stimulus.`));
     else if (r.sets > 28) tips.push(tr(`${r.sets} séries, c’est beaucoup : au-delà de ~25, la qualité des dernières séries baisse. Coupe 2 à 3 séries ou coupe la séance en deux.`, `${r.sets} sets is a lot: past ~25 the last sets lose quality. Trim 2 to 3 sets or split the session.`));
@@ -1775,12 +1832,16 @@ body.oxy-lock{overflow:hidden}
     current?.scrollIntoView({ block: 'nearest', inline: 'center' });
     const r = report();
     const tips = advice(r);
+    const knownRows = r.rows.filter(x => x.g.id !== 'other');
+    const unknownRows = r.rows.filter(x => x.g.id === 'other');
+    const unknownNames = unknownRows.flatMap(x => [...x.names]);
     const dateLabel = r.date ? new Date(`${r.date}T12:00:00`).toLocaleDateString(EN ? 'en-GB' : 'fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : '—';
     app.innerHTML = `<div class="tool-screen coach"><div class="eyebrow">${tr('Analyse de la séance', 'Session analysis')}</div><h1>${tr('Bilan', 'Report')}</h1><p class="sub">${r.has ? `${r.dayName ? r.dayName + ' · ' : ''}${dateLabel}` : tr('Rien à analyser pour le moment.', 'Nothing to analyse yet.')}</p>
 ${r.has ? `<div class="grid stagger coach-stats"><div><div class="metric">${nf.format(r.sets)}</div><div class="metric-label">${tr('Séries', 'Sets')}</div></div><div><div class="metric">${W(r.volume)}</div><div class="metric-label">${tr('Volume', 'Volume')} · ${unit()}</div></div><div><div class="metric">${nf.format(r.rows.reduce((a, x) => a + x.names.size, 0))}</div><div class="metric-label">${tr('Exercices', 'Exercises')}</div></div><div><div class="metric">${nf.format(r.records)}</div><div class="metric-label">${tr('Records', 'Records')}</div></div></div>
 <section class="tool-card"><h2>${tr('Ce que la séance a travaillé', 'What the session worked')}</h2>
-<div class="coach-groups">${r.rows.map(x => `<div class="coach-row"><div class="coach-top"><span>${label(x.g)}</span><b>${x.sets} ${tr(x.sets > 1 ? 'séries' : 'série', x.sets > 1 ? 'sets' : 'set')} · ${W(x.volume)} ${unit()}</b></div><div class="coach-bar"><i style="width:${Math.max(6, Math.round((x.sets / r.maxSets) * 100))}%"></i></div></div>`).join('')}</div>
-${r.delta !== null ? `<p class="note">${tr('Volume comparé à la dernière fois :', 'Volume versus last time:')} <b>${r.delta > 0 ? '+' : ''}${r.delta} %</b> (${W(r.prevVolume)} → ${W(r.volume)} ${unit()})</p>` : `<p class="note">${tr('Pas encore de séance précédente sur ce jour pour comparer.', 'No previous session on this day to compare yet.')}</p>`}</section>
+<div class="coach-groups">${knownRows.map(x => `<div class="coach-row"><div class="coach-top"><span>${label(x.g)}</span><b>${x.sets} ${tr(x.sets > 1 ? 'séries' : 'série', x.sets > 1 ? 'sets' : 'set')} · ${W(x.volume)} ${unit()}</b></div><div class="coach-bar"><i style="width:${Math.max(6, Math.round((x.sets / r.maxSets) * 100))}%"></i></div></div>`).join('')}</div>
+${unknownRows.length ? `<div class="coach-unknown"><div class="coach-top"><span>${tr('Non classés', 'Unclassified')}</span><b>${nf.format(unknownRows.reduce((a, x) => a + x.sets, 0))} ${tr('séries', 'sets')}</b></div><ul>${unknownNames.map(n => `<li>${n}</li>`).join('')}</ul><p class="note">${tr('Ces exercices ne sont pas reconnus par l’analyse. Renomme-les avec le muscle travaillé (ex. « Squat », « Tractions », « Curl biceps ») pour qu’ils comptent dans le bilan.', 'These exercises were not recognised. Rename them with the muscle worked (e.g. “Squat”, “Pull-ups”, “Biceps curl”) so they count in the report.')}</p></div>` : ''}
+${r.delta !== null ? `<p class="note">${tr('Volume comparé à la dernière fois :', 'Volume versus last time:')} <b>${r.delta > 0 ? '+' : ''}${r.delta} %</b> (${W(r.prevVolume)} → ${W(r.volume)} ${unit()})</p>` : `<p class="note">${tr('Pas assez de données pour comparer au volume de la dernière fois.', 'Not enough data yet to compare with last time.')}</p>`}</section>
 <section class="tool-card coach-tips"><h2>${tr('Conseils pour progresser', 'Tips to improve')}</h2><ul>${tips.map(t => `<li>${t}</li>`).join('')}</ul></section>` : `<div class="empty">${tr('Termine une séance : le bilan apparaît ici automatiquement.', 'Finish a workout: the report appears here automatically.')}</div>`}
 <p class="note">${tr('Analyse calculée sur cet appareil à partir de tes séries (volume, records, équilibre des groupes). Aucune donnée n’est envoyée.', 'Computed on this device from your sets (volume, records, muscle balance). No data leaves the device.')}</p></div>`;
   }
@@ -1822,6 +1883,10 @@ ${r.delta !== null ? `<p class="note">${tr('Volume comparé à la dernière fois
 .coach-top b{color:var(--ink);font-weight:700;white-space:nowrap}
 .coach-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
 .coach-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--a),var(--y));transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.coach-unknown{margin-top:16px;padding:12px 14px;border:1px solid rgba(230,180,90,.32);border-radius:14px;background:rgba(230,180,90,.07)}
+.coach-unknown ul{margin:8px 0 6px;padding-left:18px;display:grid;gap:4px}
+.coach-unknown li{font-size:14px;color:var(--ink,#f2f2f5)}
+.coach-unknown .note{margin:0}
 .coach-tips ul{margin:0;padding-left:18px;display:grid;gap:9px}
 .coach-tips li{color:var(--muted);font-size:14px}
 .coach-stats>div{background:linear-gradient(180deg,#1c1c21,#16161a)}`;
