@@ -796,7 +796,18 @@ else if(k==='jsave')act(()=>{S.journal[td]={mood:mood||(S.journal[td]||{}).mood|
 </script>
 <script id="oxymuscle-pwa">
 if('serviceWorker' in navigator && (location.protocol==='https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))){
-  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+      reg.update?.().catch(() => {});
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded) return;
+        reloaded = true;
+        location.reload();
+      });
+    } catch {}
+  });
 }
 </script>
 <script id="oxymuscle-plates">
@@ -1618,6 +1629,206 @@ body.oxy-lock{overflow:hidden}
   mount();
 })();
 
+</script>
+
+<style id="oxy-opaque">
+/* surfaces opaques : le fond ne traverse plus les cartes */
+.grid>div,.routine,.prog-day,.circuit-round,.tool-deload,.plate-out,.plate-chip,.chartbox,.day-editor,.emom-panel{
+  background:linear-gradient(180deg,#1c1c21 0%,#16161a 100%);
+  box-shadow:0 24px 48px -40px #000;
+}
+.tool-card{border-top-color:var(--line)}
+</style>
+<script id="oxymuscle-coach">
+(() => {
+  'use strict';
+  const app = document.getElementById('app');
+  const tabs = document.getElementById('tabs');
+  if (!app || !tabs) return;
+  const EN = document.documentElement.lang === 'en';
+  const tr = (fr, en) => (EN ? en : fr);
+  const CORE = 'oxymuscle-v1';
+  const KG_LB = 0.45359237;
+  const unit = () => { try { return localStorage.getItem('oxymuscle-unit') === 'lb' ? 'lb' : 'kg'; } catch { return 'kg'; } };
+  const nf = new Intl.NumberFormat(EN ? 'en-US' : 'fr-FR', { maximumFractionDigits: 0 });
+  const W = kg => nf.format(kg * (unit() === 'lb' ? 1 / KG_LB : 1));
+
+  const GROUPS = [
+    { id: 'chest', fr: 'Pectoraux', en: 'Chest', keys: ['developpe', 'pompe', 'push-up', 'push up', 'pec', 'bench', 'chest', 'ecarte', 'fly', 'dip'] },
+    { id: 'back', fr: 'Dos', en: 'Back', keys: ['traction', 'pull-up', 'pull up', 'rowing', 'row', 'tirage', 'lat pulldown', 'tirage vertical', 'latissimus', 'dos', 'back', 'souleve de terre', 'deadlift', 'pullover', 'suspension', 'dead hang'] },
+    { id: 'shoulders', fr: 'Épaules', en: 'Shoulders', keys: ['epaule', 'shoulder', 'elevation', 'overhead', 'militaire', 'deltoide', 'deltoid', 'pike', 'handstand', 'arnold'] },
+    { id: 'arms', fr: 'Bras', en: 'Arms', keys: ['curl', 'biceps', 'triceps', 'extension', 'skull', 'bras', 'arm'] },
+    { id: 'legs', fr: 'Jambes', en: 'Legs', keys: ['squat', 'presse', 'leg press', 'fente', 'lunge', 'jambe', 'quadri', 'ischio', 'hamstring', 'mollet', 'calf', 'leg curl', 'leg extension'] },
+    { id: 'glutes', fr: 'Fessiers', en: 'Glutes', keys: ['hip thrust', 'fessier', 'glute', 'pont', 'bridge', 'roumain', 'romanian', 'good morning'] },
+    { id: 'core', fr: 'Sangle abdominale', en: 'Core', keys: ['gainage', 'planche', 'plank', 'abdo', 'crunch', 'releve de jambes', 'hollow', 'oblique', 'twist', 'l-sit', 'hanging'] }
+  ];
+  const flat = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const groupOf = name => {
+    const n = flat(name);
+    for (const g of GROUPS) if (g.keys.some(k => n.includes(k))) return g;
+    return { id: 'other', fr: 'Autres', en: 'Other' };
+  };
+  const label = g => (EN ? g.en : g.fr);
+
+  const read = () => {
+    try { const v = JSON.parse(localStorage.getItem(CORE) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+  };
+
+  function report() {
+    const db = read();
+    const logs = Array.isArray(db.logs) ? db.logs.filter(l => l && l.date && l.exerciseId) : [];
+    const sessions = Array.isArray(db.sessions) ? db.sessions.filter(s => s && s.date) : [];
+    const byDate = [...sessions].sort((a, b) => (a.date < b.date ? 1 : -1));
+    const last = byDate[0];
+    const date = last?.date || (logs.length ? [...logs].sort((a, b) => (a.date < b.date ? 1 : -1))[0].date : null);
+    const dayId = last?.dayId || logs.find(l => l.date === date)?.dayId || null;
+    const mine = logs.filter(l => l.date === date && (!dayId || l.dayId === dayId));
+
+    const groups = new Map();
+    let volume = 0;
+    for (const l of mine) {
+      const g = groupOf(l.exerciseName || l.exerciseId);
+      const cur = groups.get(g.id) || { g, sets: 0, volume: 0, names: new Set() };
+      cur.sets += 1;
+      cur.volume += Number(l.volume) || 0;
+      cur.names.add(l.exerciseName || l.exerciseId);
+      groups.set(g.id, cur);
+      volume += Number(l.volume) || 0;
+    }
+    const rows = [...groups.values()].sort((a, b) => b.sets - a.sets);
+    const maxSets = rows.length ? rows[0].sets : 0;
+
+    // records : Epley de la séance au-dessus du meilleur précédent
+    let records = 0;
+    const seen = new Map();
+    const known = new Set(logs.filter(l => l.date < date).map(l => l.exerciseId));
+    const sorted = [...logs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const l of sorted) {
+      const best = seen.get(l.exerciseId) || 0;
+      const epley = Number(l.epley) || 0;
+      if (l.date === date && known.has(l.exerciseId) && epley > best + 0.01) records += 1;
+      if (epley > best) seen.set(l.exerciseId, epley);
+    }
+
+    // comparaison avec la séance précédente du même jour
+    const previous = sessions.filter(s => s.dayId === dayId && s.date < (date || '')).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    let prevVolume = null;
+    let delta = null;
+    if (previous) {
+      prevVolume = logs.filter(l => l.date === previous.date && l.dayId === dayId).reduce((a, l) => a + (Number(l.volume) || 0), 0);
+      if (prevVolume > 0) delta = Math.round(((volume - prevVolume) / prevVolume) * 100);
+    }
+
+    // semaine glissante : séries par groupe
+    const weekAgo = new Date();
+    weekAgo.setDate(weekAgo.getDate() - 6);
+    const cut = `${weekAgo.getFullYear()}-${String(weekAgo.getMonth() + 1).padStart(2, '0')}-${String(weekAgo.getDate()).padStart(2, '0')}`;
+    const weekly = new Map();
+    for (const l of logs) if (l.date >= cut) weekly.set(groupOf(l.exerciseName || l.exerciseId).id, (weekly.get(groupOf(l.exerciseName || l.exerciseId).id) || 0) + 1);
+
+    return { date, dayName: last?.dayName || mine[0]?.dayName || '', sets: mine.length, volume, rows, maxSets, records, delta, prevVolume, weekly, has: mine.length > 0 };
+  }
+
+  function advice(r) {
+    const tips = [];
+    const weekly = gid => r.weekly.get(gid) || 0;
+    const has = gid => r.rows.some(x => x.g.id === gid);
+    if (!r.has) {
+      tips.push(tr('Aucune série enregistrée : commence une séance et valide quelques séries pour obtenir un bilan.', 'No sets recorded yet: start a workout and log a few sets to get a report.'));
+      return tips;
+    }
+    if (r.sets < 8) tips.push(tr(`Seulement ${r.sets} séries cette fois. Vise 10 à 20 séries par séance pour un stimulus suffisant.`, `Only ${r.sets} sets this time. Aim for 10 to 20 sets per session for a strong enough stimulus.`));
+    else if (r.sets > 28) tips.push(tr(`${r.sets} séries, c’est beaucoup : au-delà de ~25, la qualité des dernières séries baisse. Coupe 2 à 3 séries ou coupe la séance en deux.`, `${r.sets} sets is a lot: past ~25 the last sets lose quality. Trim 2 to 3 sets or split the session.`));
+
+    if (r.records > 0) tips.push(tr(`${r.records} record${r.records > 1 ? 's' : ''} battu${r.records > 1 ? 's' : ''} : garde 1 à 2 répétitions en réserve sur les séries suivantes pour continuer à progresser.`, `${r.records} record${r.records > 1 ? 's' : ''} beaten: keep 1 to 2 reps in reserve on the next sets to keep progressing.`));
+    if (!has('legs') && !has('glutes')) tips.push(tr('Aucun travail des jambes aujourd’hui : place un squat, une presse ou des fentes dans les 48 h.', 'No leg work today: slot a squat, leg press or lunge within 48 hours.'));
+    if (!has('back') && (has('chest') || has('shoulders'))) tips.push(tr('Beaucoup de poussé, pas de tirage : ajoute une traction ou un rowing pour équilibrer les épaules.', 'Plenty of pushing, no pulling: add a pull-up or row to balance the shoulders.'));
+    if (!has('core') && r.sets >= 8) tips.push(tr('Ajoute 2 à 3 séries de gainage en fin de séance : c’est peu coûteux et ça stabilise les gros mouvements.', 'Add 2 to 3 plank sets at the end: cheap, and it stabilises the big lifts.'));
+
+    const push = (r.weekly.get('chest') || 0) + (r.weekly.get('shoulders') || 0);
+    const pull = weekly('back') + weekly('arms');
+    if (has('back') && push > 0 && pull > 0 && push / pull > 1.8) tips.push(tr(`Sur 7 jours, ${push} séries de poussé pour ${pull} de tirage. Ramène le rapport vers 1:1 pour protéger tes épaules.`, `Over 7 days, ${push} pushing sets for ${pull} pulling. Bring the ratio closer to 1:1 to protect your shoulders.`));
+
+    if (r.delta !== null && r.delta <= -12) tips.push(tr(`Volume en baisse de ${Math.abs(r.delta)} % par rapport à la dernière fois. Si ce n’est pas voulu, prends un jour de repos ou allège 10 %.`, `Volume down ${Math.abs(r.delta)}% versus last time. If that was not planned, take a rest day or drop 10%.`));
+    if (r.delta !== null && r.delta >= 15) tips.push(tr(`Volume en hausse de ${r.delta} % : c’est beaucoup d’un coup. Garde la charge et ajoute des répétitions avant de remonter encore.`, `Volume up ${r.delta}%: that is a big jump. Hold the load and add reps before going higher.`));
+
+    const heavy = [...r.weekly.entries()].filter(([, n]) => n >= 24);
+    for (const [gid, n] of heavy) {
+      const g = GROUPS.find(x => x.id === gid);
+      if (g) tips.push(tr(`${n} séries de ${label(g).toLowerCase()} en 7 jours : au-delà de ~20, ajoute de la récupération ou une semaine allégée.`, `${n} ${label(g).toLowerCase()} sets in 7 days: past ~20, add recovery or a lighter week.`));
+    }
+    if (!tips.length) tips.push(tr('Séance équilibrée et volume stable : continue pareil, et cherche à ajouter une répétition par exercice avant d’augmenter la charge.', 'Balanced session with steady volume: keep it up, and aim for one extra rep per exercise before adding load.'));
+    return tips.slice(0, 5);
+  }
+
+  function activate() {
+    app.dataset.oxyCoach = '1';
+    app.setAttribute('aria-labelledby', 'tab-coach');
+    let current = null;
+    for (const t of tabs.querySelectorAll('[role="tab"]')) {
+      const on = t.dataset.view === 'coach';
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on) current = t;
+    }
+    current?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const r = report();
+    const tips = advice(r);
+    const dateLabel = r.date ? new Date(`${r.date}T12:00:00`).toLocaleDateString(EN ? 'en-GB' : 'fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : '—';
+    app.innerHTML = `<div class="tool-screen coach"><div class="eyebrow">${tr('Analyse de la séance', 'Session analysis')}</div><h1>${tr('Bilan', 'Report')}</h1><p class="sub">${r.has ? `${r.dayName ? r.dayName + ' · ' : ''}${dateLabel}` : tr('Rien à analyser pour le moment.', 'Nothing to analyse yet.')}</p>
+${r.has ? `<div class="grid stagger coach-stats"><div><div class="metric">${nf.format(r.sets)}</div><div class="metric-label">${tr('Séries', 'Sets')}</div></div><div><div class="metric">${W(r.volume)}</div><div class="metric-label">${tr('Volume', 'Volume')} · ${unit()}</div></div><div><div class="metric">${nf.format(r.rows.reduce((a, x) => a + x.names.size, 0))}</div><div class="metric-label">${tr('Exercices', 'Exercises')}</div></div><div><div class="metric">${nf.format(r.records)}</div><div class="metric-label">${tr('Records', 'Records')}</div></div></div>
+<section class="tool-card"><h2>${tr('Ce que la séance a travaillé', 'What the session worked')}</h2>
+<div class="coach-groups">${r.rows.map(x => `<div class="coach-row"><div class="coach-top"><span>${label(x.g)}</span><b>${x.sets} ${tr(x.sets > 1 ? 'séries' : 'série', x.sets > 1 ? 'sets' : 'set')} · ${W(x.volume)} ${unit()}</b></div><div class="coach-bar"><i style="width:${Math.max(6, Math.round((x.sets / r.maxSets) * 100))}%"></i></div></div>`).join('')}</div>
+${r.delta !== null ? `<p class="note">${tr('Volume comparé à la dernière fois :', 'Volume versus last time:')} <b>${r.delta > 0 ? '+' : ''}${r.delta} %</b> (${W(r.prevVolume)} → ${W(r.volume)} ${unit()})</p>` : `<p class="note">${tr('Pas encore de séance précédente sur ce jour pour comparer.', 'No previous session on this day to compare yet.')}</p>`}</section>
+<section class="tool-card coach-tips"><h2>${tr('Conseils pour progresser', 'Tips to improve')}</h2><ul>${tips.map(t => `<li>${t}</li>`).join('')}</ul></section>` : `<div class="empty">${tr('Termine une séance : le bilan apparaît ici automatiquement.', 'Finish a workout: the report appears here automatically.')}</div>`}
+<p class="note">${tr('Analyse calculée sur cet appareil à partir de tes séries (volume, records, équilibre des groupes). Aucune donnée n’est envoyée.', 'Computed on this device from your sets (volume, records, muscle balance). No data leaves the device.')}</p></div>`;
+  }
+
+  function addTab() {
+    if (document.getElementById('tab-coach')) return;
+    const tab = document.createElement('button');
+    tab.className = 'tab';
+    tab.id = 'tab-coach';
+    tab.type = 'button';
+    tab.role = 'tab';
+    tab.setAttribute('aria-controls', 'app');
+    tab.setAttribute('aria-selected', 'false');
+    tab.tabIndex = -1;
+    tab.dataset.view = 'coach';
+    tab.textContent = tr('Bilan', 'Report');
+    tabs.appendChild(tab);
+  }
+
+  document.addEventListener('click', e => {
+    const tab = e.target.closest?.('[role="tab"]');
+    if (tab && tab.dataset.view === 'coach') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      activate();
+      return;
+    }
+    if (tab) { document.getElementById('tab-coach')?.classList.remove('active'); delete app.dataset.oxyCoach; }
+    else if (e.target.closest?.('#finishSession')) {
+      setTimeout(() => { if (!app.dataset.oxyCoach) { document.getElementById('tab-coach')?.click(); } }, 420);
+    }
+  }, true);
+
+  const style = document.createElement('style');
+  style.id = 'oxymuscle-coach-styles';
+  style.textContent = `.coach-groups{display:grid;gap:14px;margin:6px 0 4px}
+.coach-row{display:grid;gap:7px}
+.coach-top{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted)}
+.coach-top b{color:var(--ink);font-weight:700;white-space:nowrap}
+.coach-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
+.coach-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--a),var(--y));transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.coach-tips ul{margin:0;padding-left:18px;display:grid;gap:9px}
+.coach-tips li{color:var(--muted);font-size:14px}
+.coach-stats>div{background:linear-gradient(180deg,#1c1c21,#16161a)}`;
+  document.head.appendChild(style);
+
+  addTab();
+})();
 </script>
 
 </body></html>

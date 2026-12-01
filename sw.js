@@ -1,5 +1,5 @@
 /* OxyMuscle — service worker : l'app tient dans un fichier, on le garde hors ligne. */
-const VERSION = 'oxymuscle-2026-12-01';
+const VERSION = 'oxymuscle-2026-12-01c';
 const ASSETS = [
   './',
   './index.html',
