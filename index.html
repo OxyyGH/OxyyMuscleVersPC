@@ -1065,6 +1065,159 @@ if('serviceWorker' in navigator && (location.protocol==='https:' || /^(localhost
   arm();
 })();
 </script>
+<script id="oxymuscle-futur">
+(() => {
+  'use strict';
+  const app = document.getElementById('app');
+  if (!app) return;
+  const EN = document.documentElement.lang === 'en';
+  const tr = (fr, en) => (EN ? en : fr);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const SEEN = 'oxymuscle-intro-v1';
+
+  /* ---------------- styles ---------------- */
+  const style = document.createElement('style');
+  style.id = 'oxymuscle-futur-styles';
+  style.textContent = `
+/* ---- fond : aurore + grille en perspective ---- */
+.oxyBg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;contain:strict}
+.oxyBg::before,.oxyBg::after{content:"";position:absolute;inset:0;pointer-events:none}
+.oxyBg::before{inset:-14%;background:
+  radial-gradient(44% 36% at 14% 2%,rgba(219,224,236,.34),transparent 68%),
+  radial-gradient(38% 30% at 88% 16%,rgba(138,170,208,.28),transparent 70%),
+  radial-gradient(66% 50% at 50% 116%,rgba(196,204,220,.26),transparent 72%);
+  filter:blur(10px);animation:oxyDrift 28s ease-in-out infinite alternate}
+.oxyBg::after{top:auto;left:0;right:0;bottom:0;height:62vh;
+  background-image:linear-gradient(rgba(255,255,255,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.10) 1px,transparent 1px);
+  background-size:60px 60px;
+  mask-image:radial-gradient(130% 105% at 50% 104%,#000 0%,rgba(0,0,0,.6) 46%,transparent 80%);
+  -webkit-mask-image:radial-gradient(130% 105% at 50% 104%,#000 0%,rgba(0,0,0,.6) 46%,transparent 80%);
+  animation:oxyGrid 26s linear infinite;opacity:.9}
+.oxyHorizon{position:absolute;left:0;right:0;bottom:0;height:36vh;
+  background:linear-gradient(to top,rgba(200,208,224,.11),transparent 74%)}
+.oxyHorizon::after{content:"";position:absolute;left:10%;right:10%;bottom:14px;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(232,236,246,.55),transparent);box-shadow:0 0 26px 8px rgba(203,212,232,.25)}
+.shell{position:relative;z-index:1}
+@keyframes oxyDrift{from{transform:translate3d(-1.5%,-1%,0) scale(1.04)}to{transform:translate3d(1.5%,1.5%,0) scale(1.09)}}
+@keyframes oxyGrid{from{background-position:0 0}to{background-position:0 60px}}
+@media(prefers-reduced-motion:reduce){.oxyBg::before,.oxyBg::after{animation:none}}
+@media(max-width:560px){.oxyBg::after{background-size:48px 48px}}
+
+/* ---- champs de texte ---- */
+.field,.select{border-radius:12px;background:color-mix(in srgb,var(--ink) 4.5%,transparent);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.045);
+  transition:border-color .18s ease,background .18s ease,box-shadow .18s ease}
+.field:hover:not(:disabled):not(:focus),.select:hover:not(:disabled):not(:focus),
+.float-field .field:hover:not(:disabled):not(:focus){border-color:var(--line-strong)}
+.field:focus,.select:focus,.float-field .field:focus,.float-field .select:focus{border-color:var(--a);background:var(--surface);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 3px rgba(182,182,192,.16),0 10px 26px -18px rgba(182,182,192,.65)}
+.field::placeholder{color:color-mix(in srgb,var(--muted) 72%,transparent)}
+.float-field .field:focus{background:color-mix(in srgb,var(--surface) 88%,var(--a) 4%)}
+.float-field:focus-within .float-label{color:var(--ink)}
+.py-hint,.field-message{letter-spacing:.01em}
+
+/* ---- écran de présentation ---- */
+.oxyIntro{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:22px;
+  background:radial-gradient(70% 60% at 50% 0%,rgba(20,20,24,.72),rgba(8,8,10,.94));
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);animation:oxyFade .32s ease both}
+.oxyIntro[hidden]{display:none}
+.oxyIntro-card{position:relative;width:min(520px,100%);max-height:calc(100dvh - 44px);overflow:auto;
+  padding:30px 26px 24px;border:1px solid var(--line-strong);border-radius:26px;
+  background:linear-gradient(180deg,rgba(28,28,33,.96),rgba(15,15,18,.98));
+  box-shadow:0 40px 90px -50px #000,inset 0 1px 0 rgba(255,255,255,.08);animation:oxyRise .42s cubic-bezier(.2,.9,.2,1) both}
+.oxyIntro-card::after{content:"";position:absolute;inset:0;border-radius:26px;pointer-events:none;
+  background:linear-gradient(140deg,rgba(255,255,255,.10),transparent 38%)}
+.oxyIntro-icon{display:grid;place-items:center;width:54px;height:54px;margin-bottom:16px;border:1px solid var(--line-strong);
+  border-radius:16px;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02));color:var(--ink)}
+.oxyIntro-icon svg{width:32px;height:auto}
+.oxyIntro h1{margin:6px 0 10px}
+.oxyIntro-lead{margin:0 0 18px;color:var(--muted);font-size:15px;max-width:38ch}
+.oxyIntro-list{display:grid;gap:10px;margin:0 0 22px;padding:0;list-style:none}
+.oxyIntro-list li{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;font-size:14px;color:var(--muted)}
+.oxyIntro-list b{display:block;color:var(--ink);font-weight:700}
+.oxyIntro-list i{font-style:normal;display:grid;place-items:center;width:22px;height:22px;margin-top:1px;border-radius:7px;
+  border:1px solid var(--line-strong);background:rgba(255,255,255,.05);color:var(--ink);font-size:11px;font-weight:800}
+.oxyIntro-cta{width:100%}
+.oxyIntro-foot{margin:12px 0 0;text-align:center;font-size:11px;color:color-mix(in srgb,var(--muted) 80%,transparent)}
+body.oxy-lock{overflow:hidden}
+@keyframes oxyFade{from{opacity:0}to{opacity:1}}
+@keyframes oxyRise{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.oxyIntro,.oxyIntro-card{animation:none}}
+@media(max-width:420px){.oxyIntro-card{padding:24px 18px 20px;border-radius:22px}.oxyIntro h1{font-size:34px}}
+`;
+  document.head.appendChild(style);
+
+  /* ---------------- écran de présentation ---------------- */
+  const ICON = `<svg viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 20h20"/><rect x="8" y="8" width="10" height="24" rx="4"/><rect x="46" y="8" width="10" height="24" rx="4"/></svg>`;
+
+  const bg = document.createElement('div');
+  bg.className = 'oxyBg';
+  bg.setAttribute('aria-hidden', 'true');
+  bg.innerHTML = '<span class="oxyHorizon"></span>';
+  document.body.prepend(bg);
+
+  const intro = document.createElement('div');
+  intro.className = 'oxyIntro';
+  intro.id = 'oxyIntro';
+  intro.hidden = true;
+  intro.setAttribute('role', 'dialog');
+  intro.setAttribute('aria-modal', 'true');
+  intro.setAttribute('aria-labelledby', 'oxyIntroTitle');
+  intro.innerHTML = `<div class="oxyIntro-card">
+<div class="oxyIntro-icon">${ICON}</div>
+<p class="eyebrow">${tr('Carnet de musculation', 'Workout log')}</p>
+<h1 id="oxyIntroTitle">OxyMuscle</h1>
+<p class="oxyIntro-lead">${tr('Ton programme, tes séries et ta progression, dans une app qui tient dans une page et fonctionne sans réseau.', 'Your program, your sets and your progress in an app that fits on one page and works with no network.')}</p>
+<ul class="oxyIntro-list">
+<li><i aria-hidden="true">01</i><span><b>${tr('Programmes flexibles', 'Flexible programs')}</b>${tr('Volume, pyramide, EMOM ou circuit — tu règles tout, exercice par exercice.', 'Volume, pyramid, EMOM or circuit — you tune everything, exercise by exercise.')}</span></li>
+<li><i aria-hidden="true">02</i><span><b>${tr('Séance guidée', 'Guided workout')}</b>${tr('Repos automatique, records, suggestion de charge et calculateur de disques.', 'Automatic rest, records, load suggestions and a plate calculator.')}</span></li>
+<li><i aria-hidden="true">03</i><span><b>${tr('Hors ligne, installable', 'Offline, installable')}</b>${tr('Ajoute-la à ton écran d’accueil : elle démarre sans réseau, données sur l’appareil.', 'Add it to your home screen: it starts with no network, data stays on the device.')}</span></li>
+</ul>
+<button class="btn primary oxyIntro-cta" id="oxyIntroStart" type="button">${tr('Commencer', 'Get started')}</button>
+<p class="oxyIntro-foot">${tr('Tu peux revoir cette présentation en touchant le logo OxyMuscle.', 'You can reopen this intro by tapping the OxyMuscle logo.')}</p>
+</div>`;
+  document.body.appendChild(intro);
+
+  let lastFocus = null;
+  function open() {
+    lastFocus = document.activeElement;
+    intro.hidden = false;
+    document.body.classList.add('oxy-lock');
+    intro.querySelector('#oxyIntroStart').focus({ preventScroll: true });
+  }
+  function close() {
+    intro.hidden = true;
+    document.body.classList.remove('oxy-lock');
+    try { localStorage.setItem(SEEN, '1'); } catch {}
+    if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+  }
+  intro.querySelector('#oxyIntroStart').addEventListener('click', close);
+  intro.addEventListener('click', e => { if (e.target === intro) close(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !intro.hidden) close();
+    if (e.key === 'Tab' && !intro.hidden) {
+      const f = [...intro.querySelectorAll('button')];
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  const brand = document.querySelector('.brand');
+  if (brand) {
+    brand.style.cursor = 'pointer';
+    brand.setAttribute('role', 'button');
+    brand.setAttribute('tabindex', '0');
+    brand.setAttribute('aria-label', tr('OxyMuscle — revoir la présentation', 'OxyMuscle — reopen the intro'));
+    brand.addEventListener('click', open);
+    brand.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  }
+
+  let seen = false;
+  try { seen = localStorage.getItem(SEEN) === '1'; } catch {}
+  if (!seen) setTimeout(open, 500);
+})();
+</script>
 <style id="oxymuscle-hero3d-styles">
 .hero3d{position:relative;margin:26px 0 6px;border:1px solid var(--line-strong);border-radius:22px;overflow:hidden;background:radial-gradient(120% 160% at 50% -20%,rgba(255,255,255,.13),transparent 62%),linear-gradient(180deg,#1a1a1e,var(--surface));box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 20px 40px -30px rgba(0,0,0,.9);animation:hero3d-rise .5s cubic-bezier(.2,.8,.2,1) both}
 .hero3d-stage{height:198px;width:100%}
